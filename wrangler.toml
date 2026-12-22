@@ -1,7 +1,9 @@
 name = "subscription-manager"
-main = "index.js"
-compatibility_date = "2024-01-01"
+main = "src/index.js"
+compatibility_date = "2024-09-23"
 compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+routes = [{ pattern = "sub.rayyu.me", custom_domain = true }]
 
 [env.production]
 name = "subscription-manager"
@@ -9,15 +11,21 @@ name = "subscription-manager"
 [env.staging]
 name = "subscription-manager-staging"
 
-# KV 命名空间配置
+# Production KV: preserve existing namespace. Never run setup-kv for this deployment.
 [[kv_namespaces]]
 binding = "SUBSCRIPTIONS_KV"
-preview_id = "your-preview-kv-namespace-id"
 id = "aaabb313c07947d5b1c3dfc05413b16e"
 
-# 定时任务配置 - 每天早上8点检查
+# 静态资源：托管 public/ 目录下的 JS/CSS/HTML 给浏览器
+# 使用方式：浏览器访问 /js/lib/api-client.js 等同于 public/js/lib/api-client.js
+# 不命中静态资源的请求由 Worker fetch handler 处理（默认行为）
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+# 定时任务配置 - 每小时检查一次（UTC）
 [triggers]
-crons = ["0 8 * * *"]
+crons = ["0 * * * *"]
 
 # 环境变量（可选，也可以在 Cloudflare Dashboard 中设置）
 [vars]

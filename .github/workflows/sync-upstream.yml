@@ -1,0 +1,67 @@
+name: Sync upstream SubsTracker
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+concurrency:
+  group: subtracker-upstream-sync
+  cancel-in-progress: false
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      revision: ${{ steps.upstream.outputs.revision }}
+      changed: ${{ steps.upstream.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - id: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          old=$(cat .upstream-revision)
+          new=$(git ls-remote https://github.com/wangwangit/SubsTracker.git refs/heads/master | cut -f1)
+          [[ $new =~ ^[0-9a-f]{40}$ ]]
+          echo "revision=$new" >> "$GITHUB_OUTPUT"
+          if [[ "$old" != "$new" ]]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            bash scripts/sync-upstream.sh "$new"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.upstream.outputs.changed == 'true'
+        with:
+          node-version: '22'
+      - if: steps.upstream.outputs.changed == 'true'
+        run: npm ci && npm run lint && npm test
+  publish:
+    if: needs.verify.outputs.changed == 'true'
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply exact tested revision and push
+        shell: bash
+        env:
+          UPSTREAM_SHA: ${{ needs.verify.outputs.revision }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || { echo 'Main changed while tests ran; retry later.'; exit 1; }
+          bash scripts/sync-upstream.sh "$UPSTREAM_SHA"
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Sync SubsTracker upstream ${UPSTREAM_SHA:0:12}"
+          git push origin HEAD:main
